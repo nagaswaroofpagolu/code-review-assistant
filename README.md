@@ -53,3 +53,6 @@ After starting CodeLens, run the sample review and inspect severity-filtered fin
 ## Verification status
 
 Core unit and API integration suites passed in the development environment. Run the documented tests and verify the UI on your own machine before presenting the project. The portfolio was developed with AI assistance; this repository documents the implemented scope rather than claiming production certification.
+
+## Version 3 — Review Studio
+Import up to 15 Python files (150,000 characters total), run a project scan, navigate line-specific findings, and inspect detected local imports. The project scan is offline. Review individual files to use opt-in history or optional local Ollama. Preview and explicitly apply basic identity-comparison patches in the editor; the preview does not execute code or guarantee semantic equivalence. Project JSON and source exports are local.

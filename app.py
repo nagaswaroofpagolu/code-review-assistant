@@ -1,5 +1,6 @@
 """Local-first Python reviewer. User source is parsed, never executed."""
 import ast
+import difflib
 import json
 import re
 import urllib.request
@@ -9,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from knowledge import retrieve
 import history
 
@@ -75,6 +76,12 @@ def inspect_code(code: str) -> dict:
                 owner=parents.get(node)
                 if not isinstance(owner,ast.withitem):
                     add(node,"low","open_resource","Review resource lifetime","Prefer a context manager where appropriate; confirm the file is closed on every path.")
+            if isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name):
+                module,method=node.func.value.id,node.func.attr
+                if module=="pickle" and method in {"load","loads"}:
+                    add(node,"high","unsafe_deserialization","Review untrusted deserialization","Never unpickle untrusted data; prefer a validated format such as JSON.")
+                if module=="subprocess" and any(k.arg=="shell" and isinstance(k.value,ast.Constant) and k.value.value is True for k in node.keywords):
+                    add(node,"high","shell_execution","Shell execution","Prefer argument lists with shell=False and validate inputs.")
             if isinstance(node.func,ast.Attribute) and node.func.attr in {"execute","executemany"} and node.args:
                 arg=node.args[0]
                 if isinstance(arg,ast.JoinedStr) or (isinstance(arg,ast.BinOp) and isinstance(arg.op,(ast.Add,ast.Mod))):
@@ -124,6 +131,75 @@ def review(payload:ReviewRequest):
     if payload.save_report:
         report["history_id"]=history.save(payload.label,report)
     return report
+
+
+class SourceFile(BaseModel):
+    name:str=Field(min_length=1,max_length=160)
+    code:str=Field(max_length=30000)
+
+class ProjectRequest(BaseModel):
+    files:list[SourceFile]=Field(min_length=1,max_length=15)
+    @model_validator(mode="after")
+    def bounds(self):
+        names=[f.name for f in self.files]
+        if any(not n.lower().endswith(".py") for n in names):raise ValueError("Python files only")
+        if len(set(names))!=len(names):raise ValueError("Each source file must have a unique name")
+        if sum(len(f.code) for f in self.files)>150000:raise ValueError("Project limit is 150,000 characters")
+        return self
+
+class PatchRequest(BaseModel):
+    code:str=Field(min_length=1,max_length=30000)
+
+def patch_preview(code):
+    """Only propose simple identity-comparison edits; retain comments and formatting."""
+    try:tree=ast.parse(code)
+    except (SyntaxError,ValueError,RecursionError):return {"changed":False,"code":code,"diff":"","edits":[]}
+    rows=code.splitlines(keepends=True);edits=[]
+    for node in ast.walk(tree):
+        if not isinstance(node,ast.Compare) or len(node.ops)!=1 or node.lineno!=node.end_lineno:continue
+        if not isinstance(node.ops[0],(ast.Eq,ast.NotEq)):continue
+        lhs,rhs=node.left,node.comparators[0]
+        if not ((isinstance(lhs,ast.Name) and isinstance(rhs,ast.Constant) and rhs.value is None) or (isinstance(rhs,ast.Name) and isinstance(lhs,ast.Constant) and lhs.value is None)):continue
+        old=ast.get_source_segment(code,node)
+        op="==" if isinstance(node.ops[0],ast.Eq) else "!="
+        # Preserve separation even if the input omitted whitespace.
+        new=re.sub(r"\s*"+re.escape(op)+r"\s*"," is " if op=="==" else " is not ",old,count=1)
+        raw=rows[node.lineno-1].encode("utf-8")
+        edits.append((node.lineno-1,node.col_offset,node.end_col_offset,new,old))
+    for line,start,end,new,old in sorted(edits,reverse=True):
+        b=rows[line].encode("utf-8");rows[line]=(b[:start]+new.encode("utf-8")+b[end:]).decode("utf-8")
+    patched="".join(rows)
+    try:ast.parse(patched)
+    except (SyntaxError,ValueError):return {"changed":False,"code":code,"diff":"","edits":[]}
+    diff="".join(difflib.unified_diff(code.splitlines(keepends=True),patched.splitlines(keepends=True),fromfile="original.py",tofile="proposed.py"))
+    return {"changed":bool(edits),"code":patched,"diff":diff,"edits":[{"line":line+1,"before":old,"after":new} for line,_,__,new,old in edits]}
+
+@app.post("/api/patch-preview")
+def preview(payload:PatchRequest):return patch_preview(payload.code)
+
+@app.post("/api/project-review")
+def project_review(payload:ProjectRequest):
+    files=[];modules={}
+    for f in payload.files:
+        modules.setdefault(Path(f.name).stem,[]).append(f.name)
+    edges=set()
+    for f in payload.files:
+        report=inspect_code(f.code)
+        report["similar_examples"]=retrieve(f.code) if report["valid"] and f.code.strip() else []
+        report["ai_review"]=None;report["ai_status"]="Batch review uses offline analysis; request local AI on an individual file."
+        report["patch_available"]=patch_preview(f.code)["changed"]
+        files.append({"name":f.name,"report":report})
+        if not report["valid"]:continue
+        for n in ast.walk(ast.parse(f.code)):
+            imports=[a.name.split(".")[0] for a in n.names] if isinstance(n,ast.Import) else ([n.module.split(".")[0]] if isinstance(n,ast.ImportFrom) and n.module else [])
+            for module in imports:
+                targets=modules.get(module,[])
+                if len(targets)==1 and targets[0]!=f.name:edges.add((f.name,targets[0]))
+    findings=[x for f in files for x in f["report"]["findings"]]
+    return {"files":files,"total_files":len(files),"valid_files":sum(f["report"]["valid"] for f in files),
+            "total_lines":sum(f["report"]["metrics"]["lines"] for f in files),
+            "severity_counts":{s:sum(x["severity"]==s for x in findings) for s in ("high","medium","low")},
+            "local_imports":[{"source":a,"target":b} for a,b in sorted(edges)]}
 
 @app.get("/api/history")
 def get_history():return history.list_reviews()
