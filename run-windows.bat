@@ -1,5 +1,11 @@
 @echo off
 cd /d "%~dp0"
+if not exist "static-react\app.js" (
+  echo Build the React UI first with npm install and npm run build.
+  pause
+  exit /b 1
+)
+set "PORTFOLIO_REACT=1"
 if defined PORTFOLIO_PYTHON if exist "%PORTFOLIO_PYTHON%" goto shared
 if not exist ".venv\Scripts\python.exe" python -m venv .venv
 if errorlevel 1 goto error

@@ -4,3 +4,9 @@ __pycache__/
 .env
 data/
 ollama-verification-log.txt
+
+node_modules/
+static-react/
+target/
+.env
+*.log

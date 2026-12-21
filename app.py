@@ -1,3 +1,4 @@
+import os
 """Local-first Python reviewer. User source is parsed, never executed."""
 import ast
 import difflib
@@ -212,4 +213,4 @@ def delete_history(review_id:int):
 @app.get("/api/health")
 def health():return {"status":"ok","version":"2.0","offline_ml":True}
 
-app.mount("/",StaticFiles(directory=BASE/"static",html=True),name="ui")
+app.mount("/",StaticFiles(directory=BASE/("static-react" if os.environ.get("PORTFOLIO_REACT")=="1" else "static"),html=True),name="ui")
