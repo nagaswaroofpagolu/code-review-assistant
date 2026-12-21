@@ -20,7 +20,7 @@ Visit http://127.0.0.1:8001. The bundled React UI is served locally by FastAPI; 
 - `static/`: prior V3 interface retained only for backend-only fallback/test mode. V4 launchers require React output.
 
 ## Verification
-`pip install -r requirements-dev.txt`, build the UI, then set `PORTFOLIO_REACT=1` and run `python -m unittest discover -s tests -v`. The unchanged backend suite passed 19/19 in the authoring workspace; actual React build/browser verification is pending until CI or Windows tests complete.
+`pip install -r requirements-dev.txt`, build the UI, then set `PORTFOLIO_REACT=1` and run `python -m unittest discover -s tests -v`. The React bundle and 19/19 backend tests passed in GitHub Actions. Browser smoke workflow added; Windows demonstration remains pending.
  
 ## Limits
 Python files only, supported rule set and small curated retrieval corpus; patches require review, and generated test skeletons need expected outputs. Local LLM integration is optional and remains separately unverified on the student's laptop.
